@@ -29,10 +29,22 @@ async function rest(path: string): Promise<any[] | null> {
   } catch (_) { return null; }
 }
 
-// Tries the full query first; falls back if optional columns (status/slug/categories) are not in the database yet.
-async function firstOk(paths: string[]): Promise<any[] | null> {
-  for (const p of paths) { const r = await rest(p); if (r !== null) return r; }
-  return null;
+// Run compatible query variants; successful empty results do not suppress other matches.
+async function collectRows(paths: string[]): Promise<{ rows: any[]; queried: boolean }> {
+  const results = await Promise.all(paths.map((p) => rest(p)));
+  const valid = results.filter((r): r is any[] => r !== null);
+  const unique = new Map<string, any>();
+  for (const rows of valid) {
+    for (const row of rows) unique.set(String(row.id || row.slug || JSON.stringify(row)), row);
+  }
+  const rows = [...unique.values()].sort((a, b) => (Date.parse(b.date || "") || 0) - (Date.parse(a.date || "") || 0));
+  return { rows, queried: valid.length > 0 };
+}
+function unavailable(): Response {
+  return new Response("Temporarily unavailable. Please try again shortly.", {
+    status: 503,
+    headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "retry-after": "300" },
+  });
 }
 
 function cats(a: any): string[] {
@@ -42,27 +54,31 @@ function cats(a: any): string[] {
 const aurl = (a: any) => `${SITE}/article/${encodeURIComponent(a.slug || a.id)}`;
 
 /* ---------- HTML shell rewriting ---------- */
-function setHead(html: string, o: { title: string; description: string; url: string; image: string; type: string; ld: string }): string {
+function setHead(html: string, o: { title: string; description: string; url: string; image: string; type: string; ld: string; robots?: string }): string {
   html = html
-    .replace(/<title>[\s\S]*?<\/title>/i, "")
-    .replace(/<meta\s+name="description"[^>]*>/gi, "")
-    .replace(/<link\s+rel="canonical"[^>]*>/gi, "")
-    .replace(/<meta\s+property="og:[^"]*"[^>]*>/gi, "")
-    .replace(/<meta\s+name="twitter:[^"]*"[^>]*>/gi, "")
-    .replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>/gi, "");
+    .replace(/<title>[\\s\\S]*?<\\/title>/i, "")
+    .replace(/<meta\\s+name="description"[^>]*>/gi, "")
+    .replace(/<meta\\s+name=["']robots["'][^>]*>/gi, "")
+    .replace(/<link\\s+rel="canonical"[^>]*>/gi, "")
+    .replace(/<meta\\s+property="og:[^"]*"[^>]*>/gi, "")
+    .replace(/<meta\\s+name="twitter:[^"]*"[^>]*>/gi, "")
+    .replace(/<script type="application\\/ld\\+json">[\\s\\S]*?<\\/script>/gi, "");
   const t = esc(o.title), d = esc(o.description), u = esc(o.url), i = esc(o.image);
+  const robots = esc(o.robots || "index,follow,max-image-preview:large,max-snippet:-1,max-video-preview:-1");
   const block =
-    `<title>${t}</title><meta name="description" content="${d}"><link rel="canonical" href="${u}">` +
+    `<title>${t}</title><meta name="description" content="${d}"><meta name="robots" content="${robots}"><link rel="canonical" href="${u}">` +
     `<meta property="og:site_name" content="SUDUSI NEWS"><meta property="og:type" content="${o.type}"><meta property="og:title" content="${t}"><meta property="og:description" content="${d}"><meta property="og:url" content="${u}"><meta property="og:image" content="${i}">` +
     `<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="${t}"><meta name="twitter:description" content="${d}"><meta name="twitter:image" content="${i}">` +
     o.ld;
   return html.replace("</head>", block + "</head>");
 }
+
 function injectBody(html: string, inner: string): string {
   return html.replace(/(<main[^>]*>)/i, `$1<div id="ssr-article" class="max-w-3xl mx-auto py-6">${inner}</div>`);
 }
 async function shell(ctx: any, status = 200): Promise<{ html: string; status: number; headers: Headers }> {
   const res = await ctx.rewrite("/");
+  if (!res.ok) throw new Error("Unable to load the HTML shell");
   const html = await res.text();
   const headers = new Headers({ "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=0, s-maxage=300, stale-while-revalidate=600" });
   return { html, status, headers };
@@ -71,28 +87,31 @@ async function shell(ctx: any, status = 200): Promise<{ html: string; status: nu
 /* ---------- article ---------- */
 async function article(ctx: any, key: string): Promise<Response> {
   const k = encodeURIComponent(key);
-  const rows = await firstOk([
-    `articles?select=*&source=eq.${SOURCE}&status=eq.published&or=(slug.eq.${k},id.eq.${k})&limit=1`,
-    `articles?select=*&source=eq.${SOURCE}&or=(slug.eq.${k},id.eq.${k})&limit=1`,
-    `articles?select=*&source=eq.${SOURCE}&id=eq.${k}&limit=1`,
+  const result = await collectRows([
+    `articles?select=*&source=eq.${SOURCE}&status=eq.published&slug=eq.${k}&limit=1`,
+    `articles?select=*&source=eq.${SOURCE}&status=eq.published&id=eq.${k}&limit=1`,
   ]);
-  const a = rows && rows[0];
+  if (!result.queried) return unavailable();
+  const a = result.rows[0];
   if (!a) {
     const s = await shell(ctx, 404);
-    return new Response(setHead(s.html, { title: "Article not found | SUDUSI NEWS", description: "This article could not be found.", url: SITE + "/", image: SITE + "/assets/og.png", type: "website", ld: "" }).replace("</head>", '<meta name="robots" content="noindex"></head>'), { status: 404, headers: s.headers });
+    const html = setHead(s.html, { title: "Article not found | SUDUSI NEWS", description: "This article could not be found.", url: SITE + "/", image: SITE + "/assets/og.png", type: "website", ld: "", robots: "noindex,follow" });
+    return new Response(html, { status: 404, headers: s.headers });
   }
   const s = await shell(ctx);
   const url = aurl(a);
   const c = cats(a);
-  const desc = trunc(String(a.meta_description || a.excerpt || String(a.content || "").replace(/\s+/g, " ")).trim(), 160);
-  const title = String(a.meta_title || a.title);
+  const rawDesc = String(a.meta_description || a.excerpt || String(a.content || "").replace(/\\s+/g, " ")).trim();
+  const desc = trunc(rawDesc || `Read ${String(a.title || "this story")} on SUDUSI NEWS.`, 160);
+  const title = String(a.meta_title || a.title || "Latest News");
   const image = a.image || SITE + "/assets/og.png";
-  const published = a.date, modified = a.updated_at || a.date;
+  const published = a.date;
+  const modified = a.updated_at || a.date;
   const ld = jsonLd({
     "@context": "https://schema.org",
     "@graph": [
       {
-        "@type": "NewsArticle", headline: trunc(String(a.title), 110), image: [image], datePublished: published, dateModified: modified,
+        "@type": "NewsArticle", headline: trunc(String(a.title || ""), 110), image: [image], datePublished: published, dateModified: modified,
         author: { "@type": "Person", name: a.author || "Community Writer" },
         publisher: { "@type": "Organization", name: "SUDUSI NEWS", logo: { "@type": "ImageObject", url: SITE + "/assets/logo.png" } },
         mainEntityOfPage: { "@type": "WebPage", "@id": url }, articleSection: c[0], keywords: Array.isArray(a.tags) ? a.tags.join(", ") : undefined,
@@ -104,10 +123,10 @@ async function article(ctx: any, key: string): Promise<Response> {
         { "@type": "ListItem", position: 3, name: a.title, item: url } ] },
     ],
   });
-  const paras = String(a.content || "").split(/\n\s*\n|\n/).map((p) => p.trim()).filter(Boolean).map((p) => `<p>${esc(p)}</p>`).join("");
+  const paras = String(a.content || "").split(/\\n\\s*\\n|\\n/).map((p) => p.trim()).filter(Boolean).map((p) => `<p>${esc(p)}</p>`).join("");
   const inner =
     `<nav><a href="/">Home</a> / ${c.map((x) => `<a href="/category/${slugify(x)}">${esc(x)}</a>`).join(", ")}</nav>` +
-    `<article><h1>${esc(a.title)}</h1><p><small>By ${esc(a.author || "Community Writer")} · <time datetime="${esc(published)}">${esc(String(published).slice(0, 10))}</time> · ${esc(a.read_time || "")}</small></p>` +
+    `<article><h1>${esc(a.title)}</h1><p><small>By ${esc(a.author || "Community Writer")} · <time datetime="${esc(published)}">${esc(String(published || "").slice(0, 10))}</time> · ${esc(a.read_time || "")}</small></p>` +
     (a.image ? `<img src="${esc(a.image)}" alt="${esc(a.image_alt || a.title)}" style="max-width:100%;height:auto">` : "") + paras +
     (Array.isArray(a.tags) && a.tags.length ? `<p>Tags: ${a.tags.map((t: string) => esc(t)).join(", ")}</p>` : "") + `</article>`;
   const html = injectBody(setHead(s.html, { title: title + " | SUDUSI NEWS", description: desc, url, image, type: "article", ld }), inner);
@@ -119,16 +138,21 @@ async function category(ctx: any, slug: string): Promise<Response> {
   const name = catFromSlug(slug);
   if (!name) {
     const s = await shell(ctx, 404);
-    return new Response(setHead(s.html, { title: "Category not found | SUDUSI NEWS", description: "This category does not exist.", url: SITE + "/", image: SITE + "/assets/og.png", type: "website", ld: "" }).replace("</head>", '<meta name="robots" content="noindex"></head>'), { status: 404, headers: s.headers });
+    const html = setHead(s.html, { title: "Category not found | SUDUSI NEWS", description: "This category does not exist.", url: SITE + "/", image: SITE + "/assets/og.png", type: "website", ld: "", robots: "noindex,follow" });
+    return new Response(html, { status: 404, headers: s.headers });
   }
   const q = encodeURIComponent(`(categories.cs.{"${name}"},category.eq."${name}")`);
   const e = encodeURIComponent(name);
+  const arrayMatch = encodeURIComponent(`{"${name}"}`);
   const base = "select=id,slug,title,excerpt,image,date,author,category,categories";
-  const rows = (await firstOk([
+  const legacyBase = "select=id,slug,title,excerpt,image,date,author,category";
+  const result = await collectRows([
     `articles?${base}&source=eq.${SOURCE}&status=eq.published&or=${q}&order=date.desc&limit=40`,
-    `articles?${base}&source=eq.${SOURCE}&or=${q}&order=date.desc&limit=40`,
-    `articles?select=id,title,excerpt,image,date,author,category&source=eq.${SOURCE}&category=eq.${e}&order=date.desc&limit=40`,
-  ])) || [];
+    `articles?${legacyBase}&source=eq.${SOURCE}&status=eq.published&category=eq.${e}&order=date.desc&limit=40`,
+    `articles?${base}&source=eq.${SOURCE}&status=eq.published&categories=cs.${arrayMatch}&order=date.desc&limit=40`,
+  ]);
+  if (!result.queried) return unavailable();
+  const rows = result.rows.slice(0, 40);
   const url = `${SITE}/category/${slug}`;
   const desc = `Latest ${name} news, analysis and updates from SUDUSI NEWS.`;
   const s = await shell(ctx);
@@ -142,62 +166,74 @@ async function category(ctx: any, slug: string): Promise<Response> {
   });
   const list = rows.map((a: any) => `<li><a href="/article/${encodeURIComponent(a.slug || a.id)}">${esc(a.title)}</a><br><small>${esc(trunc(String(a.excerpt || ""), 160))}</small></li>`).join("");
   const inner = `<h1>${esc(name)} News</h1><p>${esc(desc)}</p>${rows.length ? `<ul>${list}</ul>` : "<p>No stories in this category yet.</p>"}`;
-  const html = injectBody(setHead(s.html, { title: `${name} News | SUDUSI NEWS`, description: desc, url, image: SITE + "/assets/og.png", type: "website", ld }), inner);
-  // empty categories are valid pages but should not be indexed
-  const out = rows.length ? html : html.replace("</head>", '<meta name="robots" content="noindex,follow"></head>');
-  return new Response(out, { status: 200, headers: s.headers });
+  const robots = rows.length ? "index,follow,max-image-preview:large" : "noindex,follow";
+  const html = injectBody(setHead(s.html, { title: `${name} News | SUDUSI NEWS`, description: desc, url, image: SITE + "/assets/og.png", type: "website", ld, robots }), inner);
+  return new Response(html, { status: 200, headers: s.headers });
 }
 
 /* ---------- sitemap + feed ---------- */
-async function allArticles(select: string): Promise<any[]> {
+async function allArticles(): Promise<{ rows: any[]; queried: boolean }> {
   const out: any[] = [];
+  let queried = false;
   for (let from = 0; from < 5000; from += 1000) {
-    const page = await firstOk([
-      `articles?select=${select}&source=eq.${SOURCE}&status=eq.published&order=date.desc&limit=1000&offset=${from}`,
-      `articles?select=${select}&source=eq.${SOURCE}&order=date.desc&limit=1000&offset=${from}`,
+    const page = await collectRows([
+      `articles?select=id,slug,date,updated_at,image,category,categories&source=eq.${SOURCE}&status=eq.published&order=date.desc&limit=1000&offset=${from}`,
+      `articles?select=id,slug,date,image,category&source=eq.${SOURCE}&status=eq.published&order=date.desc&limit=1000&offset=${from}`,
+      `articles?select=id,date,image,category&source=eq.${SOURCE}&status=eq.published&order=date.desc&limit=1000&offset=${from}`,
     ]);
-    if (!page || !page.length) break;
-    out.push(...page);
-    if (page.length < 1000) break;
+    if (!page.queried) return { rows: [], queried: false };
+    queried = true;
+    if (!page.rows.length) break;
+    out.push(...page.rows);
+    if (page.rows.length < 1000) break;
   }
-  return out;
+  return { rows: out, queried };
 }
 async function sitemap(): Promise<Response> {
-  let arts = await allArticles("id,slug,date,updated_at,image,category,categories");
-  if (!arts.length) arts = await allArticles("id,date,image,category");
+  const result = await allArticles();
+  if (!result.queried) return unavailable();
+  const arts = result.rows;
   const used = new Set<string>();
   arts.forEach((a) => cats(a).forEach((c) => used.add(c)));
-  const day = (d: string) => String(d || "").slice(0, 10);
+  const day = (d: string) => {
+    const value = String(d || "").slice(0, 10);
+    return /^\\d{4}-\\d{2}-\\d{2}$/.test(value) ? value : new Date().toISOString().slice(0, 10);
+  };
   const u: string[] = [];
   const today = new Date().toISOString().slice(0, 10);
   for (const [p, f, pr] of STATIC_PAGES) u.push(`<url><loc>${SITE}${p}</loc><lastmod>${today}</lastmod><changefreq>${f}</changefreq><priority>${pr}</priority></url>`);
   for (const c of CATEGORIES) if (used.has(c)) u.push(`<url><loc>${SITE}/category/${slugify(c)}</loc><lastmod>${today}</lastmod><changefreq>daily</changefreq><priority>0.6</priority></url>`);
   for (const a of arts) {
-    const img = a.image && /^https?:\/\//.test(a.image) ? `<image:image><image:loc>${esc(a.image)}</image:loc></image:image>` : "";
+    const img = a.image && /^https?:\\/\\//.test(a.image) ? `<image:image><image:loc>${esc(a.image)}</image:loc></image:image>` : "";
     u.push(`<url><loc>${esc(aurl(a))}</loc><lastmod>${day(a.updated_at || a.date)}</lastmod><changefreq>weekly</changefreq><priority>0.7</priority>${img}</url>`);
   }
-  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\n${u.join("\n")}\n</urlset>\n`;
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\\n${u.join("\\n")}\\n</urlset>\\n`;
   return new Response(xml, { headers: { "content-type": "application/xml; charset=utf-8", "cache-control": "public, max-age=0, s-maxage=900" } });
 }
 async function feed(): Promise<Response> {
-  const rows = (await firstOk([
+  const result = await collectRows([
     `articles?select=id,slug,title,excerpt,date,author,category,categories&source=eq.${SOURCE}&status=eq.published&order=date.desc&limit=30`,
-    `articles?select=id,title,excerpt,date,author,category&source=eq.${SOURCE}&order=date.desc&limit=30`,
-  ])) || [];
+    `articles?select=id,slug,title,excerpt,date,author,category&source=eq.${SOURCE}&status=eq.published&order=date.desc&limit=30`,
+    `articles?select=id,title,excerpt,date,author,category&source=eq.${SOURCE}&status=eq.published&order=date.desc&limit=30`,
+  ]);
+  if (!result.queried) return unavailable();
+  const rows = result.rows.slice(0, 30);
   const items = rows.map((a: any) =>
-    `<item><title>${esc(a.title)}</title><link>${esc(aurl(a))}</link><guid isPermaLink="true">${esc(aurl(a))}</guid><pubDate>${new Date(a.date).toUTCString()}</pubDate><dc:creator>${esc(a.author || "Community Writer")}</dc:creator>${cats(a).map((c) => `<category>${esc(c)}</category>`).join("")}<description>${esc(trunc(String(a.excerpt || ""), 300))}</description></item>`).join("\n");
-  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:dc="http://purl.org/dc/elements/1.1/"><channel><title>SUDUSI NEWS</title><link>${SITE}/</link><atom:link href="${SITE}/feed.xml" rel="self" type="application/rss+xml"/><description>Stocks, finance, forex, crypto, technology and global news.</description><language>en</language>\n${items}\n</channel></rss>\n`;
+    `<item><title>${esc(a.title)}</title><link>${esc(aurl(a))}</link><guid isPermaLink="true">${esc(aurl(a))}</guid><pubDate>${new Date(a.date).toUTCString()}</pubDate><dc:creator>${esc(a.author || "Community Writer")}</dc:creator>${cats(a).map((c) => `<category>${esc(c)}</category>`).join("")}<description>${esc(trunc(String(a.excerpt || ""), 300))}</description></item>`).join("\\n");
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\\n<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:dc="http://purl.org/dc/elements/1.1/"><channel><title>SUDUSI NEWS</title><link>${SITE}/</link><atom:link href="${SITE}/feed.xml" rel="self" type="application/rss+xml"/><description>Stocks, finance, forex, crypto, technology and global news.</description><language>en</language>\\n${items}\\n</channel></rss>\\n`;
   return new Response(xml, { headers: { "content-type": "application/rss+xml; charset=utf-8", "cache-control": "public, max-age=0, s-maxage=600" } });
 }
 
 export default async (req: Request, ctx: any): Promise<Response> => {
-  const p = new URL(req.url).pathname.replace(/\/+$/, "") || "/";
+  const p = new URL(req.url).pathname.replace(/\\/+$/, "") || "/";
   try {
     if (p === "/sitemap.xml") return await sitemap();
     if (p === "/feed.xml") return await feed();
     if (p.startsWith("/article/")) return await article(ctx, decodeURIComponent(p.slice(9)));
     if (p.startsWith("/category/")) return await category(ctx, decodeURIComponent(p.slice(10)));
-  } catch (_) { /* fall through to the normal single-page app */ }
+  } catch (_) {
+    if (p === "/sitemap.xml" || p === "/feed.xml" || p.startsWith("/article/") || p.startsWith("/category/")) return unavailable();
+  }
   return ctx.next();
 };
 
