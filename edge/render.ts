@@ -64,7 +64,7 @@ function setHead(html: string, o: { title: string; description: string; url: str
     .replace(/<link\s+rel="canonical"[^>]*>/gi, "")
     .replace(/<meta\s+property="og:[^"]*"[^>]*>/gi, "")
     .replace(/<meta\s+name="twitter:[^"]*"[^>]*>/gi, "")
-    .replace(/<script type="application\/ld\\+json">[\s\S]*?<\/script>/gi, "");
+    .replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>/gi, "");
   const t = esc(o.title), d = esc(o.description), u = esc(o.url), i = esc(o.image);
   const robots = esc(o.robots || "index,follow,max-image-preview:large,max-snippet:-1,max-video-preview:-1");
   const block =
