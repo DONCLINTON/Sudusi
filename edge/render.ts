@@ -56,13 +56,13 @@ const aurl = (a: any) => `${SITE}/article/${encodeURIComponent(a.slug || a.id)}`
 /* ---------- HTML shell rewriting ---------- */
 function setHead(html: string, o: { title: string; description: string; url: string; image: string; type: string; ld: string; robots?: string }): string {
   html = html
-    .replace(/<title>[\\s\\S]*?<\\/title>/i, "")
-    .replace(/<meta\\s+name="description"[^>]*>/gi, "")
-    .replace(/<meta\\s+name=["']robots["'][^>]*>/gi, "")
-    .replace(/<link\\s+rel="canonical"[^>]*>/gi, "")
-    .replace(/<meta\\s+property="og:[^"]*"[^>]*>/gi, "")
-    .replace(/<meta\\s+name="twitter:[^"]*"[^>]*>/gi, "")
-    .replace(/<script type="application\\/ld\\+json">[\\s\\S]*?<\\/script>/gi, "");
+    .replace(/<title>[\s\S]*?<\/title>/i, "")
+    .replace(/<meta\s+name="description"[^>]*>/gi, "")
+    .replace(/<meta\s+name=["']robots["'][^>]*>/gi, "")
+    .replace(/<link\s+rel="canonical"[^>]*>/gi, "")
+    .replace(/<meta\s+property="og:[^"]*"[^>]*>/gi, "")
+    .replace(/<meta\s+name="twitter:[^"]*"[^>]*>/gi, "")
+    .replace(/<script type="application\/ld\\+json">[\s\S]*?<\/script>/gi, "");
   const t = esc(o.title), d = esc(o.description), u = esc(o.url), i = esc(o.image);
   const robots = esc(o.robots || "index,follow,max-image-preview:large,max-snippet:-1,max-video-preview:-1");
   const block =
@@ -101,7 +101,7 @@ async function article(ctx: any, key: string): Promise<Response> {
   const s = await shell(ctx);
   const url = aurl(a);
   const c = cats(a);
-  const rawDesc = String(a.meta_description || a.excerpt || String(a.content || "").replace(/\\s+/g, " ")).trim();
+  const rawDesc = String(a.meta_description || a.excerpt || String(a.content || "").replace(/\s+/g, " ")).trim();
   const desc = trunc(rawDesc || `Read ${String(a.title || "this story")} on SUDUSI NEWS.`, 160);
   const title = String(a.meta_title || a.title || "Latest News");
   const image = a.image || SITE + "/assets/og.png";
@@ -123,7 +123,7 @@ async function article(ctx: any, key: string): Promise<Response> {
         { "@type": "ListItem", position: 3, name: a.title, item: url } ] },
     ],
   });
-  const paras = String(a.content || "").split(/\\n\\s*\\n|\\n/).map((p) => p.trim()).filter(Boolean).map((p) => `<p>${esc(p)}</p>`).join("");
+  const paras = String(a.content || "").split(/\n\s*\n|\n/).map((p) => p.trim()).filter(Boolean).map((p) => `<p>${esc(p)}</p>`).join("");
   const inner =
     `<nav><a href="/">Home</a> / ${c.map((x) => `<a href="/category/${slugify(x)}">${esc(x)}</a>`).join(", ")}</nav>` +
     `<article><h1>${esc(a.title)}</h1><p><small>By ${esc(a.author || "Community Writer")} · <time datetime="${esc(published)}">${esc(String(published || "").slice(0, 10))}</time> · ${esc(a.read_time || "")}</small></p>` +
@@ -197,17 +197,17 @@ async function sitemap(): Promise<Response> {
   arts.forEach((a) => cats(a).forEach((c) => used.add(c)));
   const day = (d: string) => {
     const value = String(d || "").slice(0, 10);
-    return /^\\d{4}-\\d{2}-\\d{2}$/.test(value) ? value : new Date().toISOString().slice(0, 10);
+    return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : new Date().toISOString().slice(0, 10);
   };
   const u: string[] = [];
   const today = new Date().toISOString().slice(0, 10);
   for (const [p, f, pr] of STATIC_PAGES) u.push(`<url><loc>${SITE}${p}</loc><lastmod>${today}</lastmod><changefreq>${f}</changefreq><priority>${pr}</priority></url>`);
   for (const c of CATEGORIES) if (used.has(c)) u.push(`<url><loc>${SITE}/category/${slugify(c)}</loc><lastmod>${today}</lastmod><changefreq>daily</changefreq><priority>0.6</priority></url>`);
   for (const a of arts) {
-    const img = a.image && /^https?:\\/\\//.test(a.image) ? `<image:image><image:loc>${esc(a.image)}</image:loc></image:image>` : "";
+    const img = a.image && /^https?:\/\//.test(a.image) ? `<image:image><image:loc>${esc(a.image)}</image:loc></image:image>` : "";
     u.push(`<url><loc>${esc(aurl(a))}</loc><lastmod>${day(a.updated_at || a.date)}</lastmod><changefreq>weekly</changefreq><priority>0.7</priority>${img}</url>`);
   }
-  const xml = `<?xml version="1.0" encoding="UTF-8"?>\\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\\n${u.join("\\n")}\\n</urlset>\\n`;
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\n${u.join("\n")}\n</urlset>\n`;
   return new Response(xml, { headers: { "content-type": "application/xml; charset=utf-8", "cache-control": "public, max-age=0, s-maxage=900" } });
 }
 async function feed(): Promise<Response> {
@@ -219,13 +219,13 @@ async function feed(): Promise<Response> {
   if (!result.queried) return unavailable();
   const rows = result.rows.slice(0, 30);
   const items = rows.map((a: any) =>
-    `<item><title>${esc(a.title)}</title><link>${esc(aurl(a))}</link><guid isPermaLink="true">${esc(aurl(a))}</guid><pubDate>${new Date(a.date).toUTCString()}</pubDate><dc:creator>${esc(a.author || "Community Writer")}</dc:creator>${cats(a).map((c) => `<category>${esc(c)}</category>`).join("")}<description>${esc(trunc(String(a.excerpt || ""), 300))}</description></item>`).join("\\n");
-  const xml = `<?xml version="1.0" encoding="UTF-8"?>\\n<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:dc="http://purl.org/dc/elements/1.1/"><channel><title>SUDUSI NEWS</title><link>${SITE}/</link><atom:link href="${SITE}/feed.xml" rel="self" type="application/rss+xml"/><description>Stocks, finance, forex, crypto, technology and global news.</description><language>en</language>\\n${items}\\n</channel></rss>\\n`;
+    `<item><title>${esc(a.title)}</title><link>${esc(aurl(a))}</link><guid isPermaLink="true">${esc(aurl(a))}</guid><pubDate>${new Date(a.date).toUTCString()}</pubDate><dc:creator>${esc(a.author || "Community Writer")}</dc:creator>${cats(a).map((c) => `<category>${esc(c)}</category>`).join("")}<description>${esc(trunc(String(a.excerpt || ""), 300))}</description></item>`).join("\n");
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:dc="http://purl.org/dc/elements/1.1/"><channel><title>SUDUSI NEWS</title><link>${SITE}/</link><atom:link href="${SITE}/feed.xml" rel="self" type="application/rss+xml"/><description>Stocks, finance, forex, crypto, technology and global news.</description><language>en</language>\n${items}\n</channel></rss>\n`;
   return new Response(xml, { headers: { "content-type": "application/rss+xml; charset=utf-8", "cache-control": "public, max-age=0, s-maxage=600" } });
 }
 
 export default async (req: Request, ctx: any): Promise<Response> => {
-  const p = new URL(req.url).pathname.replace(/\\/+$/, "") || "/";
+  const p = new URL(req.url).pathname.replace(/\/+$/, "") || "/";
   try {
     if (p === "/sitemap.xml") return await sitemap();
     if (p === "/feed.xml") return await feed();
