@@ -12,9 +12,8 @@ const slugify = (t: string) => String(t || "").toLowerCase().replace(/&/g, " and
 const catFromSlug = (s: string) => CATEGORIES.find((c) => slugify(c) === s) || "";
 
 const STATIC_PAGES: [string, string, string][] = [
-  ["/", "daily", "1.0"], ["/xauusd-signals/", "hourly", "0.9"], ["/about/", "monthly", "0.4"], ["/contact/", "monthly", "0.4"],
-  ["/editorial-policy/", "monthly", "0.4"], ["/privacy/", "monthly", "0.3"], ["/cookies/", "monthly", "0.3"], ["/terms/", "monthly", "0.3"],
-  ["/disclaimer/", "monthly", "0.3"], ["/affiliate-disclosure/", "monthly", "0.3"], ["/advertise/", "monthly", "0.3"],
+  ["/", "daily", "1.0"], ["/xauusd-signals/", "hourly", "0.9"], ["/about/", "monthly", "0.5"],
+  ["/contact/", "monthly", "0.4"], ["/editorial-policy/", "monthly", "0.5"],
 ];
 
 const esc = (s: unknown) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
@@ -35,7 +34,10 @@ async function collectRows(paths: string[]): Promise<{ rows: any[]; queried: boo
   const valid = results.filter((r): r is any[] => r !== null);
   const unique = new Map<string, any>();
   for (const rows of valid) {
-    for (const row of rows) unique.set(String(row.id || row.slug || JSON.stringify(row)), row);
+    for (const row of rows) {
+      const key = String(row.id || row.slug || JSON.stringify(row));
+      if (!unique.has(key)) unique.set(key, row);
+    }
   }
   const rows = [...unique.values()].sort((a, b) => (Date.parse(b.date || "") || 0) - (Date.parse(a.date || "") || 0));
   return { rows, queried: valid.length > 0 };
@@ -95,7 +97,7 @@ async function article(ctx: any, key: string): Promise<Response> {
   const a = result.rows[0];
   if (!a) {
     const s = await shell(ctx, 404);
-    const html = setHead(s.html, { title: "Article not found | SUDUSI NEWS", description: "This article could not be found.", url: SITE + "/", image: SITE + "/assets/og.png", type: "website", ld: "", robots: "noindex,follow" });
+    const html = setHead(s.html, { title: "Article not found | SUDUSI NEWS", description: "This article could not be found.", url: `${SITE}/article/${encodeURIComponent(key)}`, image: SITE + "/assets/og.png", type: "website", ld: "", robots: "noindex,follow" });
     return new Response(html, { status: 404, headers: s.headers });
   }
   const s = await shell(ctx);
@@ -138,7 +140,7 @@ async function category(ctx: any, slug: string): Promise<Response> {
   const name = catFromSlug(slug);
   if (!name) {
     const s = await shell(ctx, 404);
-    const html = setHead(s.html, { title: "Category not found | SUDUSI NEWS", description: "This category does not exist.", url: SITE + "/", image: SITE + "/assets/og.png", type: "website", ld: "", robots: "noindex,follow" });
+    const html = setHead(s.html, { title: "Category not found | SUDUSI NEWS", description: "This category does not exist.", url: `${SITE}/category/${encodeURIComponent(slug)}`, image: SITE + "/assets/og.png", type: "website", ld: "", robots: "noindex,follow" });
     return new Response(html, { status: 404, headers: s.headers });
   }
   const q = encodeURIComponent(`(categories.cs.{"${name}"},category.eq."${name}")`);
