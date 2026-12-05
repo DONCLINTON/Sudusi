@@ -5,4 +5,5 @@
   <url><loc>https://sudusi.netlify.app/about/</loc><changefreq>monthly</changefreq><priority>0.5</priority></url>
   <url><loc>https://sudusi.netlify.app/contact/</loc><changefreq>monthly</changefreq><priority>0.4</priority></url>
   <url><loc>https://sudusi.netlify.app/editorial-policy/</loc><changefreq>monthly</changefreq><priority>0.5</priority></url>
+  <url><loc>https://sudusi.netlify.app/deriv/</loc><changefreq>monthly</changefreq><priority>0.8</priority></url>
 </urlset>
