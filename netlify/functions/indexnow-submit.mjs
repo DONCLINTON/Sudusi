@@ -20,6 +20,14 @@ export default async (request) => {
     });
   }
 
+  const event = typeof body?.event === "string" ? body.event : "published";
+  if (!["published", "updated", "deleted"].includes(event)) {
+    return new Response(JSON.stringify({ error: "Event must be published, updated, or deleted" }), {
+      status: 400,
+      headers: { "content-type": "application/json" },
+    });
+  }
+
   const raw = typeof body?.url === "string" ? body.url : "";
   let target;
   try {
@@ -64,10 +72,11 @@ export default async (request) => {
       lastMessage = (await response.text()).slice(0, 500);
 
       if (response.ok) {
-        console.log("[IndexNow] Accepted", target.href, response.status);
+        console.log("[IndexNow] Accepted", event, target.href, response.status);
         return new Response(JSON.stringify({
           submitted: true,
           url: target.href,
+          event,
           indexnowStatus: response.status,
         }), {
           status: 200,
@@ -83,7 +92,7 @@ export default async (request) => {
     if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 500 * (2 ** attempt)));
   }
 
-  console.error("[IndexNow] Submission failed", target.href, lastStatus, lastMessage);
+  console.error("[IndexNow] Submission failed", event, target.href, lastStatus, lastMessage);
   return new Response(JSON.stringify({
     submitted: false,
     indexnowStatus: lastStatus || null,
