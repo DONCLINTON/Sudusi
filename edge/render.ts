@@ -21,7 +21,12 @@ const trunc = (s: string, n: number) => (s.length <= n ? s : s.slice(0, n - 1).t
 const articleTitle = (s: string) => {
   const suffix = " | SUDUSI NEWS";
   const base = String(s || "Latest News").replace(/\s*\|\s*SUDUSI NEWS$/i, "").trim();
-  return trunc(base, 60 - suffix.length) + suffix;
+  const max = 60 - suffix.length;
+  if (base.length <= max) return base + suffix;
+  const clipped = base.slice(0, max - 1);
+  const boundary = clipped.lastIndexOf(" ");
+  const short = (boundary > max * 0.6 ? clipped.slice(0, boundary) : clipped).trimEnd() + "…";
+  return short + suffix;
 };
 const jsonLd = (o: unknown) => `<script type="application/ld+json">${JSON.stringify(o).replace(/</g, "\\u003c")}</script>`;
 
