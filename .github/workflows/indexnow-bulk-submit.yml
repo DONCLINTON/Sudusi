@@ -2,6 +2,11 @@ name: IndexNow Bulk Submit
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/indexnow_bulk_submit.py'
+      - '.github/workflows/indexnow-bulk-submit.yml'
 
 permissions:
   contents: read
