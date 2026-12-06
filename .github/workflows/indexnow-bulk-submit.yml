@@ -2,6 +2,9 @@ name: IndexNow Bulk Submit
 
 on:
   workflow_dispatch:
+  schedule:
+    # Four runs daily: 03:00, 09:00, 15:00 and 21:00 East Africa Time (UTC+3).
+    - cron: '0 0,6,12,18 * * *'
   push:
     branches: [main]
     paths:
@@ -25,7 +28,7 @@ jobs:
       - name: Submit all published Sudusi articles
         env:
           SUPABASE_URL: https://lulijpkeslesdeyemada.supabase.co
-          SUPABASE_ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imx1bGlqcGtlc2xlc2RleWVtYWRhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODUzMjM1MDMsImV4cCI6MjEwMDg5OTUwM30.ptWL1GF5DrshvF6VhwIs3HjRiA_qWgVlux3uk61Hi_A
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
           SITE_URL: https://sudusi.netlify.app
-          INDEXNOW_KEY: ffc182127163f46e4ceacf3b380c7258
+          INDEXNOW_KEY: ${{ secrets.INDEXNOW_KEY }}
         run: python scripts/indexnow_bulk_submit.py
