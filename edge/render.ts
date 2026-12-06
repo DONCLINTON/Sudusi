@@ -18,6 +18,16 @@ const STATIC_PAGES: [string, string, string][] = [
 
 const esc = (s: unknown) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 const trunc = (s: string, n: number) => (s.length <= n ? s : s.slice(0, n - 1).trimEnd() + "…");
+const articleTitle = (s: string) => {
+  const suffix = " | SUDUSI NEWS";
+  const base = String(s || "Latest News").replace(/\s*\|\s*SUDUSI NEWS$/i, "").trim();
+  const max = 60 - suffix.length;
+  if (base.length <= max) return base + suffix;
+  const clipped = base.slice(0, max - 1);
+  const boundary = clipped.lastIndexOf(" ");
+  const short = (boundary > max * 0.6 ? clipped.slice(0, boundary) : clipped).trimEnd() + "…";
+  return short + suffix;
+};
 const jsonLd = (o: unknown) => `<script type="application/ld+json">${JSON.stringify(o).replace(/</g, "\\u003c")}</script>`;
 
 async function rest(path: string): Promise<any[] | null> {
@@ -76,6 +86,10 @@ function setHead(html: string, o: { title: string; description: string; url: str
 }
 
 function injectBody(html: string, inner: string): string {
+  // Dynamic article/category pages provide their own single primary H1.
+  // Remove the homepage-only hidden H1 and demote the modal heading to H2.
+  html = html.replace(/<h1\b(?=[^>]*\bclass=["'][^"']*\bsr-only\b)[^>]*>[\s\S]*?<\/h1>/i, "");
+  html = html.replace(/<h1(\s+id=["']modal-title["'][^>]*)>([\s\S]*?)<\/h1>/i, "<h2$1>$2</h2>");
   return html.replace(/(<main[^>]*>)/i, `$1<div id="ssr-article" class="max-w-3xl mx-auto py-6">${inner}</div>`);
 }
 async function shell(ctx: any, status = 200): Promise<{ html: string; status: number; headers: Headers }> {
@@ -105,7 +119,7 @@ async function article(ctx: any, key: string): Promise<Response> {
   const c = cats(a);
   const rawDesc = String(a.meta_description || a.excerpt || String(a.content || "").replace(/\s+/g, " ")).trim();
   const desc = trunc(rawDesc || `Read ${String(a.title || "this story")} on SUDUSI NEWS.`, 160);
-  const title = String(a.meta_title || a.title || "Latest News");
+  const title = articleTitle(String(a.meta_title || a.title || "Latest News"));
   const image = a.image || SITE + "/assets/og.png";
   const published = a.date;
   const modified = a.updated_at || a.date;
