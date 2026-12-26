@@ -168,7 +168,28 @@ async function category(ctx: any, slug: string): Promise<Response> {
     `articles?${base}&source=eq.${SOURCE}&status=eq.published&categories=cs.${arrayMatch}&order=date.desc&limit=40`,
   ]);
   if (!result.queried) return unavailable();
-  const rows = result.rows.slice(0, 40);
+
+  // Some deployments store categories as JSON arrays while older rows only
+  // populate the legacy category column. If the filtered variants return no
+  // rows, scan the published Sudusi records and match with cats() in code.
+  // This prevents a query/operator mismatch from incorrectly noindexing a
+  // category that actually contains published stories.
+  let matched = result.rows;
+  if (!matched.length) {
+    const fallback: any[] = [];
+    for (let from = 0; from < 5000; from += 1000) {
+      const page = await collectRows([
+        `articles?select=id,slug,title,excerpt,image,date,author,category,categories&source=eq.${SOURCE}&status=eq.published&order=date.desc&limit=1000&offset=${from}`,
+        `articles?select=id,slug,title,excerpt,image,date,author,category&source=eq.${SOURCE}&status=eq.published&order=date.desc&limit=1000&offset=${from}`,
+      ]);
+      if (!page.queried) return unavailable();
+      if (!page.rows.length) break;
+      fallback.push(...page.rows.filter((a) => cats(a).some((c) => c.trim().toLowerCase() === name.toLowerCase())));
+      if (page.rows.length < 1000) break;
+    }
+    matched = fallback;
+  }
+  const rows = matched.slice(0, 40);
   const url = `${SITE}/category/${slug}`;
   const desc = `Latest ${name} news, analysis and updates from SUDUSI NEWS.`;
   const s = await shell(ctx);
